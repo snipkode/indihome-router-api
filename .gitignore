@@ -1,0 +1,14 @@
+# Kredensial lokal
+.env
+.env.*
+!.env.example
+
+# Binary hasil build & dependensi frontend
+/router-api
+/bin/
+/dist/
+ui/node_modules/
+
+# File sementara
+*.log
+.DS_Store
