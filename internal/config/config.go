@@ -18,6 +18,7 @@ type Config struct {
 	ListenAddr  string
 	Demo        bool
 	Timeout     time.Duration
+	APIKey      string
 }
 
 // Load reads configuration from the environment plus optional .env file.
@@ -47,6 +48,7 @@ func Load() Config {
 		ListenAddr: get("LISTEN_ADDR", "127.0.0.1:8787"),
 		Demo:       isTruthy(get("ROUTER_DEMO", "")),
 		Timeout:    10 * time.Second,
+		APIKey:     get("API_KEY", ""),
 	}
 	if secs := get("ROUTER_TIMEOUT_SECONDS", ""); secs != "" {
 		if d, err := time.ParseDuration(secs + "s"); err == nil && d >= time.Second && d <= 120*time.Second {

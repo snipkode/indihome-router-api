@@ -78,6 +78,10 @@ func runServe(args []string) {
 		cfg.ListenAddr = listenDefault
 	}
 
+	if cfg.APIKey != "" {
+		_ = os.Setenv("API_KEY", cfg.APIKey)
+	}
+
 	var backend api.Backend
 	var routerURL string
 	if *demo {

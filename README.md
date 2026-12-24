@@ -110,6 +110,14 @@ Semua respons JSON `snake_case`. Error: `{"error": "...", "code": "..."}`.
 | POST | `/api/v1/devices/block` | Body `{"mac"}` atau `{"ip"}` atau `{"name"}`, opsional `"alias"` |
 | POST | `/api/v1/devices/allow` | Sama seperti block |
 | GET | `/api/v1/raw?path=/html/...` | Baca halaman router mentah (hanya prefix `/html/` dan `/CustomApp/`, tanpa `..`) untuk debug |
+| GET | `/api/v1/history?limit=&since=` | Riwayat snapshot yang tersimpan (maks 2000, file `router-history.json`) |
+| GET | `/api/v1/devices/new?since=` | Perangkat yang pertama kali terlihat sejak waktu tertentu |
+| GET | `/api/v1/alerts` | Peringatan saat ini (LOS, sinyal lemah, WAN down) |
+| GET | `/api/v1/export?resource=clients\|history` | Ekspor data (CSV/JSON) |
+| GET | `/api/v1/notifications` | Konfigurasi notifikasi webhook |
+| PUT | `/api/v1/notifications` | Ubah konfigurasi notifikasi (enabled, webhook_url, events, quiet_start, quiet_end) |
+| POST | `/api/v1/notifications/test` | Kirim notifikasi uji ke webhook |
+| GET | `/api/v1/router/ping` | Cek koneksi ke router (status, latensi) |
 
 Kode status penting: `401 not_authenticated` / `login_failed`, `429 login_cooldown`
 (dengan header `Retry-After`), `409 confirmation_required` / `mode_conflict`,

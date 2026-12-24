@@ -10,6 +10,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"os"
 	"path"
 	"sort"
 	"strconv"
@@ -46,6 +47,8 @@ type Server struct {
 	demo      bool
 	logger    *log.Logger
 	mux       *http.ServeMux
+	history   *historyStore
+	apiKey    string
 }
 
 // New creates the HTTP server. routerURL is only used for display in the UI.
@@ -56,8 +59,20 @@ func New(backend Backend, routerURL string, demo bool) *Server {
 		demo:      demo,
 		logger:    log.Default(),
 		mux:       http.NewServeMux(),
+		history:   newHistoryStore("router-history.json", "router-notifications.json"),
+		apiKey:    os.Getenv("API_KEY"),
 	}
 	s.routes()
+	// Collect snapshots periodically for history and notifications.
+	go func() {
+		time.Sleep(1 * time.Second)
+		s.collectSnapshot()
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			s.collectSnapshot()
+		}
+	}()
 	return s
 }
 
@@ -114,6 +129,28 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/v1/raw", s.dispatch(map[string]http.HandlerFunc{
 		http.MethodGet: s.handleRaw,
 	}))
+	s.mux.HandleFunc("/api/v1/history", s.dispatch(map[string]http.HandlerFunc{
+		http.MethodGet: s.handleHistory,
+	}))
+	s.mux.HandleFunc("/api/v1/router/ping", s.dispatch(map[string]http.HandlerFunc{
+		http.MethodGet: s.handleRouterPing,
+	}))
+	s.mux.HandleFunc("/api/v1/devices/new", s.dispatch(map[string]http.HandlerFunc{
+		http.MethodGet: s.handleNewDevices,
+	}))
+	s.mux.HandleFunc("/api/v1/alerts", s.dispatch(map[string]http.HandlerFunc{
+		http.MethodGet: s.handleAlerts,
+	}))
+	s.mux.HandleFunc("/api/v1/export", s.dispatch(map[string]http.HandlerFunc{
+		http.MethodGet: s.handleExport,
+	}))
+	s.mux.HandleFunc("/api/v1/notifications", s.dispatch(map[string]http.HandlerFunc{
+		http.MethodGet:  s.handleNotificationsGet,
+		http.MethodPut:  s.handleNotificationsPut,
+	}))
+	s.mux.HandleFunc("/api/v1/notifications/test", s.dispatch(map[string]http.HandlerFunc{
+		http.MethodPost: s.handleNotificationsTest,
+	}))
 	s.mux.HandleFunc("/", s.handleStatic)
 }
 
@@ -121,6 +158,18 @@ func (s *Server) routes() {
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		if s.apiKey != "" && strings.HasPrefix(r.URL.Path, "/api/") {
+			key := strings.TrimSpace(r.Header.Get("X-API-Key"))
+			if key == "" {
+				if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+					key = strings.TrimSpace(auth[len("Bearer "):])
+				}
+			}
+			if key != s.apiKey {
+				writeError(w, http.StatusUnauthorized, "API key tidak valid atau tidak ada.", "invalid_api_key")
+				return
+			}
+		}
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		s.mux.ServeHTTP(rec, r)
 		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/healthz" {
@@ -365,10 +414,7 @@ func applyFilterState(clients []huawei.Client, mf *huawei.MacFilter) {
 	}
 }
 
-func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := requestContext(r, 60*time.Second)
-	defer cancel()
-
+func (s *Server) buildSnapshot(ctx context.Context) (*Snapshot, error) {
 	snap := &Snapshot{
 		SampledAt: time.Now().Format(time.RFC3339),
 		Errors:    map[string]string{},
@@ -378,7 +424,6 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 			return true
 		}
 		if huawei.IsAuthError(err) {
-			respondErr(w, err)
 			return false
 		}
 		snap.Errors[name] = err.Error()
@@ -388,43 +433,65 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if mf, err := s.backend.MacFilter(ctx); err == nil {
 		snap.MacFilter = mf
 	} else if !note("macfilter", err) {
-		return
+		return nil, err
 	}
 	if v, err := s.backend.Device(ctx); err == nil {
 		snap.Device = v
 	} else if !note("device", err) {
-		return
+		return nil, err
 	}
 	if v, err := s.backend.Optical(ctx); err == nil {
 		snap.Optical = v
 	} else if !note("optical", err) {
-		return
+		return nil, err
 	}
 	if v, err := s.backend.WAN(ctx); err == nil {
 		snap.WAN = v
 	} else if !note("wan", err) {
-		return
+		return nil, err
 	}
 	if v, err := s.backend.Clients(ctx); err == nil {
 		applyFilterState(v, snap.MacFilter)
 		snap.Clients = v
 	} else if !note("clients", err) {
-		return
+		return nil, err
 	}
 	if v, err := s.backend.WiFi(ctx); err == nil {
 		snap.WiFi = v
 	} else if !note("wifi", err) {
-		return
+		return nil, err
 	}
 	if v, err := s.backend.ONT(ctx); err == nil {
 		snap.ONT = v
 	} else if !note("ont", err) {
-		return
+		return nil, err
 	}
 	if len(snap.Errors) == 0 {
 		snap.Errors = nil
 	}
+	return snap, nil
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := requestContext(r, 60*time.Second)
+	defer cancel()
+	snap, err := s.buildSnapshot(ctx)
+	if err != nil {
+		respondErr(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) collectSnapshot() {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	snap, err := s.buildSnapshot(ctx)
+	if err != nil || snap == nil {
+		return
+	}
+	newDevices := s.history.Add(snap)
+	s.dispatchNotifications(newDevices, snap)
 }
 
 func (s *Server) handleDevice(w http.ResponseWriter, r *http.Request) {
@@ -891,6 +958,175 @@ func (s *Server) handleAllow(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.Filter = updated
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// ---------------------------------------------------------------------------
+// History, alerts, export, notifications (Phase 1 & 2)
+// ---------------------------------------------------------------------------
+
+func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
+	limit := 100
+	if v := strings.TrimSpace(r.URL.Query().Get("limit")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			limit = n
+		}
+	}
+	since := strings.TrimSpace(r.URL.Query().Get("since"))
+	if since == "" {
+		since = strings.TrimSpace(r.URL.Query().Get("from"))
+	}
+	samples := s.history.List(limit, since)
+	writeJSON(w, http.StatusOK, map[string]any{"samples": samples, "count": len(samples)})
+}
+
+func (s *Server) handleNewDevices(w http.ResponseWriter, r *http.Request) {
+	since := strings.TrimSpace(r.URL.Query().Get("since"))
+	if since == "" {
+		since = strings.TrimSpace(r.URL.Query().Get("from"))
+	}
+	entries := s.history.FirstSeenList(since)
+	out := make([]map[string]any, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, map[string]any{
+			"mac":        e.MAC,
+			"name":       e.Name,
+			"first_seen": e.FirstSeen.Format(time.RFC3339),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"devices": out, "count": len(out)})
+}
+
+func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
+	snap := s.history.Latest()
+	if snap == nil {
+		ctx, cancel := requestContext(r, 60*time.Second)
+		defer cancel()
+		if s2, err := s.buildSnapshot(ctx); err == nil {
+			snap = s2
+		}
+	}
+	alerts := s.history.Alerts(snap)
+	writeJSON(w, http.StatusOK, map[string]any{"alerts": alerts, "count": len(alerts)})
+}
+
+func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
+	resource := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("resource")))
+	if resource == "" {
+		resource = "clients"
+	}
+	switch resource {
+	case "clients":
+		snap := s.history.Latest()
+		if snap == nil {
+			ctx, cancel := requestContext(r, 60*time.Second)
+			defer cancel()
+			if s2, err := s.buildSnapshot(ctx); err == nil {
+				snap = s2
+			}
+		}
+		csvData := s.history.ClientsCSV(snap)
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", "attachment; filename=\"clients.csv\"")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(csvData))
+	case "history":
+		samples := s.history.List(1000, "")
+		data, _ := json.MarshalIndent(samples, "", "  ")
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Disposition", "attachment; filename=\"history.json\"")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+	default:
+		writeError(w, http.StatusBadRequest, "resource tidak dikenal (clients atau history)", "invalid_request")
+	}
+}
+
+type notificationUpdateRequest struct {
+	Enabled    *bool    `json:"enabled"`
+	WebhookURL  string   `json:"webhook_url"`
+	Events     []string `json:"events"`
+	QuietStart string   `json:"quiet_start"`
+	QuietEnd   string   `json:"quiet_end"`
+}
+
+func (s *Server) handleNotificationsGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.history.GetNotify())
+}
+
+func (s *Server) handleNotificationsPut(w http.ResponseWriter, r *http.Request) {
+	var req notificationUpdateRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	cfg := s.history.GetNotify()
+	if req.Enabled != nil {
+		cfg.Enabled = *req.Enabled
+	}
+	if strings.TrimSpace(req.WebhookURL) != "" {
+		cfg.WebhookURL = strings.TrimSpace(req.WebhookURL)
+	}
+	if req.Events != nil {
+		cfg.Events = req.Events
+	}
+	if req.QuietStart != "" {
+		cfg.QuietStart = strings.TrimSpace(req.QuietStart)
+	}
+	if req.QuietEnd != "" {
+		cfg.QuietEnd = strings.TrimSpace(req.QuietEnd)
+	}
+	if err := cfg.validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "invalid_request")
+		return
+	}
+	s.history.SetNotify(cfg)
+	// Persist.
+	go s.history.persist()
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+func (s *Server) handleNotificationsTest(w http.ResponseWriter, r *http.Request) {
+	cfg := s.history.GetNotify()
+	if !cfg.Enabled {
+		writeError(w, http.StatusBadRequest, "notifikasi belum aktif", "invalid_request")
+		return
+	}
+	if err := cfg.validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "invalid_request")
+		return
+	}
+	sendWebhook(cfg, map[string]any{
+		"event":   "test",
+		"message": "Tes notifikasi dari IndiHome Router API.",
+		"at":      time.Now().Format(time.RFC3339),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"sent": true})
+}
+
+func (s *Server) handleRouterPing(w http.ResponseWriter, r *http.Request) {
+	if s.demo {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "demo": true, "latency_ms": 0})
+		return
+	}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.routerURL, nil)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error(), "upstream_error")
+		return
+	}
+	resp, err := http.DefaultClient.Do(req)
+	latency := time.Since(start).Milliseconds()
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error(), "router_unreachable")
+		return
+	}
+	defer resp.Body.Close()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         resp.StatusCode < 400,
+		"status":      resp.StatusCode,
+		"latency_ms": latency,
+	})
 }
 
 // ---------------------------------------------------------------------------

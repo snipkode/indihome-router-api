@@ -131,7 +131,7 @@ func TestStaticAssetsAndSecurityHeaders(t *testing.T) {
 		t.Errorf("no CSS asset found")
 	}
 	// Guard against a stale embedded bundle from the previous vanilla UI.
-	if !strings.Contains(string(jsBundle), "nav-overview") || !strings.Contains(string(jsBundle), "data-testid") {
+	if !strings.Contains(string(jsBundle), "sidebar-nav") || !strings.Contains(string(jsBundle), "data-testid") {
 		t.Errorf("embedded JS does not look like the React/Vite sidebar build")
 	}
 
