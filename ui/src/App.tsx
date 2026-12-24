@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, fetchJson } from './api'
 import type {
+  Alert,
   ConfirmOptions,
   MacFilter,
+  NotificationConfig,
   Session,
   Snapshot,
   ViewId,
@@ -18,6 +20,7 @@ import {
   DevicesPage,
   MacFilterPage,
   OpticalPage,
+  NotificationsPage,
   OverviewPage,
   SystemPage,
   WANPage,
@@ -68,6 +71,9 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false)
   const [confirmOptions, setConfirmOptions] = useState<ConfirmOptions | null>(null)
   const [toast, setToast] = useState<ToastMessage | null>(null)
+  const [alerts, setAlerts] = useState<Alert[]>([])
+  const [notifications, setNotifications] = useState<NotificationConfig | null>(null)
+  const [notificationsLoading, setNotificationsLoading] = useState(false)
 
   const loadingRef = useRef(false)
   const busyRef = useRef(false)
@@ -166,6 +172,14 @@ export default function App() {
       try {
         const snap = await call<Snapshot>('/api/v1/status', { skipAuthRedirect: !authRedirect })
         setData(snap)
+        try {
+          const a = await call<{ alerts?: Alert[] }>('/api/v1/alerts', {
+            skipAuthRedirect: !authRedirect,
+          })
+          setAlerts(a.alerts ?? [])
+        } catch {
+          /* ignore */
+        }
         return null
       } catch (e) {
         if (e instanceof ApiError) {
@@ -286,6 +300,26 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
+  // Load notification config when its view is opened.
+  useEffect(() => {
+    if (view !== 'notifications') return
+    let cancelled = false
+    setNotificationsLoading(true)
+    void call<NotificationConfig>('/api/v1/notifications')
+      .then((c) => {
+        if (!cancelled) setNotifications(c)
+      })
+      .catch(() => {
+        /* ignore */
+      })
+      .finally(() => {
+        if (!cancelled) setNotificationsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [view, call])
+
   const navigate = useCallback((v: ViewId) => {
     setView(v)
     window.location.hash = v === 'overview' ? '' : `#${v}`
@@ -387,6 +421,47 @@ export default function App() {
     },
     [call, loadData, showToast],
   )
+
+  const saveNotifications = useCallback(
+    async (cfg: NotificationConfig) => {
+      if (busyRef.current) return
+      busyRef.current = true
+      setBusy(true)
+      try {
+        const res = await call<NotificationConfig>('/api/v1/notifications', {
+          method: 'PUT',
+          body: cfg,
+        })
+        setNotifications(res)
+        showToast('Konfigurasi notifikasi disimpan.', 'success')
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 401)) {
+          showToast(e instanceof ApiError ? e.message : 'Gagal menyimpan notifikasi.', 'error')
+        }
+      } finally {
+        busyRef.current = false
+        setBusy(false)
+      }
+    },
+    [call, showToast],
+  )
+
+  const testNotification = useCallback(async () => {
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    try {
+      await call('/api/v1/notifications/test', { method: 'POST', body: {} })
+      showToast('Notifikasi uji dikirim.', 'success')
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) {
+        showToast(e instanceof ApiError ? e.message : 'Gagal mengirim notifikasi uji.', 'error')
+      }
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }, [call, showToast])
 
   const handleMacFilterAction = useCallback(
     async (action: MacFilterAction, ds?: EntryDataset) => {
@@ -583,8 +658,18 @@ export default function App() {
         return <WiFiPage data={data} />
       case 'system':
         return <SystemPage data={data} />
+      case 'notifications':
+        return (
+          <NotificationsPage
+            config={notifications}
+            loading={notificationsLoading}
+            busy={busy}
+            onSave={(cfg) => void saveNotifications(cfg)}
+            onTest={() => void testNotification()}
+          />
+        )
       default:
-        return <OverviewPage data={data} actions={actions} />
+        return <OverviewPage data={data} actions={actions} alerts={alerts} />
     }
   }
 

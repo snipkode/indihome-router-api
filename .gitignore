@@ -12,3 +12,7 @@ ui/node_modules/
 # File sementara
 *.log
 .DS_Store
+
+# Runtime data
+router-history.json
+router-notifications.json

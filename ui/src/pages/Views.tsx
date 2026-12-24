@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { ArrowRight, Ban, ShieldCheck } from 'lucide-react'
-import type { Snapshot, ViewId } from '../types'
+import type { Alert, NotificationConfig, Snapshot, ViewId } from '../types'
 import { Chip, Empty, Panel, Warning } from '../components/UI'
 import { SummaryCards } from '../components/SummaryCards'
 import { WanSection } from '../sections/WanSection'
@@ -21,7 +22,15 @@ export interface ViewActions {
   onNavigate: (v: ViewId) => void
 }
 
-export function OverviewPage({ data, actions }: { data: Snapshot; actions: ViewActions }) {
+export function OverviewPage({
+  data,
+  actions,
+  alerts,
+}: {
+  data: Snapshot
+  actions: ViewActions
+  alerts: Alert[]
+}) {
   const clients = data.clients ?? []
   const blocked = clients.filter((c) => c.blocked)
   const mf = data.macfilter
@@ -114,6 +123,35 @@ export function OverviewPage({ data, actions }: { data: Snapshot; actions: ViewA
               )}
             </div>
           )}
+        </Panel>
+      </div>
+
+      <div className="grid-2">
+        <Panel title="Peringatan" subtitle="Kondisi yang perlu perhatian">
+          {!alerts.length ? (
+            <Empty>Tidak ada peringatan saat ini.</Empty>
+          ) : (
+            <div className="quick-list">
+              {alerts.map((a, i) => (
+                <div className="quick-row" key={`${a.type}-${i}`}>
+                  <div className="quick-info">
+                    <div className="cell-main">{a.message}</div>
+                    <div className="cell-sub mono">{a.at}</div>
+                  </div>
+                  <Chip tone="amber">{a.type}</Chip>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+
+        <Panel title="Ekspor Data" subtitle="Unduh data terbaru">
+          <p className="muted small">
+            Unduh daftar perangkat terhubung dalam format CSV.
+          </p>
+          <a className="btn btn-ghost btn-sm" href="/api/v1/export?resource=clients" download>
+            Unduh CSV perangkat
+          </a>
         </Panel>
       </div>
     </div>
@@ -210,6 +248,127 @@ export function SystemPage({ data }: { data: Snapshot }) {
         </div>
       )}
       <SystemSection data={data} />
+    </div>
+  )
+}
+
+export function NotificationsPage({
+  config,
+  loading,
+  busy,
+  onSave,
+  onTest,
+}: {
+  config: NotificationConfig | null
+  loading: boolean
+  busy: boolean
+  onSave: (cfg: NotificationConfig) => void
+  onTest: () => void
+}) {
+  const [enabled, setEnabled] = useState(config?.enabled ?? false)
+  const [url, setUrl] = useState(config?.webhook_url ?? '')
+  const [events, setEvents] = useState<string[]>(config?.events ?? ['new_device', 'wan_down', 'optical_low'])
+  const [quietStart, setQuietStart] = useState(config?.quiet_start ?? '')
+  const [quietEnd, setQuietEnd] = useState(config?.quiet_end ?? '')
+
+  if (loading) {
+    return (
+      <div className="loading-view" data-testid="loading-view">
+        <div className="spinner" />
+        <p className="muted">Memuat konfigurasi notifikasi…</p>
+      </div>
+    )
+  }
+
+  const toggleEvent = (name: string) => {
+    setEvents((prev) =>
+      prev.includes(name) ? prev.filter((e) => e !== name) : [...prev, name],
+    )
+  }
+
+  return (
+    <div className="view-stack">
+      <Panel title="Notifikasi Webhook" subtitle="Kirim peringatan ke URL eksternal">
+        <div className="quick-list">
+          <label className="quick-row">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+            />
+            <span>Aktifkan notifikasi</span>
+          </label>
+          <label>
+            <div className="cell-sub">URL webhook</div>
+            <input
+              type="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://example.com/webhook"
+              style={{ width: '100%' }}
+            />
+          </label>
+          <div>
+            <div className="cell-sub">Event</div>
+            {['new_device', 'wan_down', 'optical_low'].map((name) => (
+              <label key={name} className="quick-row">
+                <input
+                  type="checkbox"
+                  checked={events.includes(name)}
+                  onChange={() => toggleEvent(name)}
+                />
+                <span>{name}</span>
+              </label>
+            ))}
+          </div>
+          <div className="grid-2">
+            <label>
+              <div className="cell-sub">Quiet start (HH:MM)</div>
+              <input
+                type="text"
+                value={quietStart}
+                onChange={(e) => setQuietStart(e.target.value)}
+                placeholder="22:00"
+              />
+            </label>
+            <label>
+              <div className="cell-sub">Quiet end (HH:MM)</div>
+              <input
+                type="text"
+                value={quietEnd}
+                onChange={(e) => setQuietEnd(e.target.value)}
+                placeholder="06:00"
+              />
+            </label>
+          </div>
+          <div className="badge-row">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busy}
+              onClick={() =>
+                onSave({
+                  enabled,
+                  webhook_url: url,
+                  events,
+                  quiet_start: quietStart,
+                  quiet_end: quietEnd,
+                })
+              }
+            >
+              Simpan
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={busy || !enabled}
+              onClick={onTest}
+            >
+              Tes notifikasi
+            </button>
+          </div>
+        </div>
+      </Panel>
     </div>
   )
 }

@@ -194,6 +194,20 @@ export interface DeleteEntryResponse {
   filter?: MacFilter
 }
 
+export interface Alert {
+  type: string
+  message: string
+  at: string
+}
+
+export interface NotificationConfig {
+  enabled: boolean
+  webhook_url: string
+  events: string[]
+  quiet_start?: string
+  quiet_end?: string
+}
+
 export type ViewId =
   | 'overview'
   | 'devices'
@@ -202,6 +216,7 @@ export type ViewId =
   | 'optical'
   | 'wifi'
   | 'system'
+  | 'notifications'
 
 export interface ConfirmOptions {
   title: string

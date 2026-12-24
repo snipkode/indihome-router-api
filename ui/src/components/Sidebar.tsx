@@ -1,5 +1,6 @@
 import {
   Activity,
+  Bell,
   Cpu,
   Globe,
   LayoutDashboard,
@@ -28,6 +29,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'optical', label: 'Sinyal Optik', icon: Activity, group: 'Diagnostik' },
   { id: 'wifi', label: 'Wi-Fi', icon: Wifi, group: 'Diagnostik' },
   { id: 'system', label: 'Info Perangkat', icon: Cpu, group: 'Sistem' },
+  { id: 'notifications', label: 'Notifikasi', icon: Bell, group: 'Sistem' },
 ]
 
 export const VIEW_META: Record<ViewId, { title: string; subtitle: string }> = {
@@ -58,6 +60,10 @@ export const VIEW_META: Record<ViewId, { title: string; subtitle: string }> = {
   system: {
     title: 'Info Perangkat',
     subtitle: 'Perangkat keras, firmware, dan pemakaian sumber daya',
+  },
+  notifications: {
+    title: 'Notifikasi',
+    subtitle: 'Konfigurasi webhook dan peringatan',
   },
 }
 
