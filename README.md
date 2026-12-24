@@ -201,6 +201,16 @@ npm run dev         # dev server dengan proxy /api & /healthz ke 127.0.0.1:8787
 Setelah `npm run build`, build ulang binary Go agar embed ikut terbarui:
 `go build -o router-api ./cmd/router-api`.
 
+Cara paling aman agar UI selalu memakai **hasil build React terbaru** adalah lewat
+Makefile (atau `go generate ./internal/web`, yang menjalankan `npm run build`):
+
+```bash
+make ui       # npm ci + npm run build -> internal/web/dist
+make build    # make ui, lalu go build -o router-api ./cmd/router-api
+make demo     # make build, lalu jalankan server mode demo
+make test     # go vet, go test, dan tsc --noEmit
+```
+
 ## Pengembangan & tes
 
 ```bash

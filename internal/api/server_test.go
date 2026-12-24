@@ -103,6 +103,7 @@ func TestStaticAssetsAndSecurityHeaders(t *testing.T) {
 	}
 
 	var cssAsset string
+	var jsBundle []byte
 	for _, m := range assets {
 		p := "/" + m[1]
 		st, h, b := doJSON(t, ts, http.MethodGet, p, nil)
@@ -122,10 +123,16 @@ func TestStaticAssetsAndSecurityHeaders(t *testing.T) {
 			}
 		} else if !strings.Contains(h.Get("Content-Type"), "javascript") {
 			t.Errorf("%s content-type = %q", p, h.Get("Content-Type"))
+		} else {
+			jsBundle = append(jsBundle, b...)
 		}
 	}
 	if cssAsset == "" {
 		t.Errorf("no CSS asset found")
+	}
+	// Guard against a stale embedded bundle from the previous vanilla UI.
+	if !strings.Contains(string(jsBundle), "nav-overview") || !strings.Contains(string(jsBundle), "data-testid") {
+		t.Errorf("embedded JS does not look like the React/Vite sidebar build")
 	}
 
 	st, h, b := doJSON(t, ts, http.MethodGet, "/favicon.svg", nil)

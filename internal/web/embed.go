@@ -5,6 +5,8 @@ import (
 	"io/fs"
 )
 
+//go:generate npm --prefix ../../ui run build
+
 //go:embed dist
 var embedded embed.FS
 
